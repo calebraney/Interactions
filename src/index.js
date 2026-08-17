@@ -10,6 +10,7 @@ import { banner } from './interactions/banner';
 import { activate } from './interactions/activate';
 import { countUp } from './interactions/count-up';
 import { cursor } from './interactions/cursor';
+import { download } from './interactions/download';
 import { initLenis } from './interactions/lenis';
 import { imageSwitch } from './interactions/image-switch';
 import { logoSwitch } from './interactions/logo-switch';
@@ -101,6 +102,7 @@ document.addEventListener('DOMContentLoaded', function () {
     tabs();
     activate();
     playSound();
+    download();
     stickyNav();
     triggerEvent();
     numberInput();
