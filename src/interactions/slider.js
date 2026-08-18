@@ -50,9 +50,11 @@ export const slider = function () {
       parallax: false,
       centerSlides: false,
       showAutoplayProgress: true,
+      vertical: false,
     });
     //create slider instance
     const swiper = new Swiper(swiperElement, {
+      direction: config.vertical ? 'vertical' : 'horizontal',
       parallax: config.parallax,
       effect: config.fade ? 'fade' : 'slide',
       fadeEffect: { crossFade: true },
