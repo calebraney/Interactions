@@ -50,7 +50,7 @@ export const slider = function () {
       parallax: false,
       centerSlides: false,
       showAutoplayProgress: true,
-      vertical: false,
+      vertical: false, // doesn't work currently in webflow
     });
     //create slider instance
     const swiper = new Swiper(swiperElement, {
