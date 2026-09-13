@@ -7,6 +7,7 @@ import {
   checkContainer,
 } from './utilities';
 import { banner } from './interactions/banner';
+import { calculator } from './interactions/calculator';
 import { activate } from './interactions/activate';
 import { countUp } from './interactions/count-up';
 import { cursor } from './interactions/cursor';
@@ -106,6 +107,7 @@ document.addEventListener('DOMContentLoaded', function () {
     stickyNav();
     triggerEvent();
     numberInput();
+    calculator();
   };
   gsapInit();
 
