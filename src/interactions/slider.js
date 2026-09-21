@@ -51,6 +51,7 @@ export const slider = function () {
       centerSlides: false,
       showAutoplayProgress: true,
       vertical: false, // doesn't work currently in webflow
+      a11y: true,
     });
     //create slider instance
     const swiper = new Swiper(swiperElement, {
