@@ -52,7 +52,14 @@ export const slider = function () {
       showAutoplayProgress: true,
       vertical: false, // doesn't work currently in webflow
       a11y: true,
+      label: 'Slides',
     });
+    //carousel semantics on the component so the controls are grouped with the slides
+    component.setAttribute('role', 'region');
+    component.setAttribute('aria-roledescription', 'carousel');
+    if (!component.hasAttribute('aria-label') && !component.hasAttribute('aria-labelledby')) {
+      component.setAttribute('aria-label', config.label);
+    }
     //create slider instance
     const swiper = new Swiper(swiperElement, {
       direction: config.vertical ? 'vertical' : 'horizontal',
@@ -67,6 +74,12 @@ export const slider = function () {
       autoHeight: false,
       loop: config.loop,
       speed: config.speed,
+      watchSlidesProgress: true,
+      a11y: {
+        enabled: config.a11y,
+        itemRoleDescriptionMessage: 'slide',
+        slideLabelMessage: '{{index}} of {{slidesLength}}',
+      },
       mousewheel: {
         enabled: config.mousewheel,
         forceToAxis: true,
@@ -127,6 +140,14 @@ export const slider = function () {
       slideActiveClass: ACTIVE_CLASS,
       slideDuplicateActiveClass: ACTIVE_CLASS,
     });
+    //hide off-screen slides from screen readers and tab order
+    const updateVisibleSlides = () => {
+      swiper.slides.forEach((slide) => {
+        slide.inert = !swiper.visibleSlides.includes(slide);
+      });
+    };
+    updateVisibleSlides();
+    swiper.on('transitionEnd resize slidesUpdated', updateVisibleSlides);
     //autoplay progress animation within pagination bullet
     if (config.autoplay > 0 && config.showAutoplayProgress) {
       const progressTL = gsap.timeline({ paused: false });
