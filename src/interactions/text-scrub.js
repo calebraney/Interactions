@@ -65,14 +65,19 @@ export const textScrub = function (gsapContext) {
     });
     let splitText;
     const lineMasks = [];
+    const timelines = [];
 
     const animateLines = function (self) {
-      //if line masks exist delete them.
-      if (lineMasks.length !== 0) {
-        lineMasks.forEach((line) => {
-          line.remove();
-        });
-      }
+      //remove scroll triggers, timelines, and masks from the previous split
+      timelines.forEach((tl) => {
+        tl.scrollTrigger?.kill();
+        tl.kill();
+      });
+      lineMasks.forEach((lineMask) => {
+        lineMask.remove();
+      });
+      timelines.length = 0;
+      lineMasks.length = 0;
       //for each line of text
       self.lines.forEach((line) => {
         // create a new div element
@@ -91,6 +96,7 @@ export const textScrub = function (gsapContext) {
             scrub: config.scrub,
           },
         });
+        timelines.push(tl);
         tl.fromTo(
           lineMask,
           {
