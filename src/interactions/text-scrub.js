@@ -1,4 +1,4 @@
-import { attr, checkRunProp, checkContainer, getIxConfig } from '../utilities';
+import { attr, checkRunProp, checkContainer, getIxConfig, getAttrConfig } from '../utilities';
 
 /*
 CSS
@@ -10,11 +10,31 @@ CSS
   position: absolute;
   top: 0;
   right: 0;
-  background-color: var(--theme--background-1, #000);
+  margin: 0;
+  padding: 0;
+  background-color: var(--_theme---background--background-primary, #fff);
   opacity: 0.65;
   height: 100%;
   width: 100%;
   z-index: 2;
+}
+  .line:first-child > .line-mask {
+  top: -0.1em;
+  height: calc(100% + 0.1em);
+}
+.line:last-child > .line-mask {
+  height: calc(100% + 0.25em);
+}
+.line:only-child > .line-mask {
+  height: calc(100% + 0.35em);
+}
+.u-heading > [style*="inline-block"],
+.u-text > [style*="inline-block"] {
+  width: auto;
+}
+.u-heading > .word,
+.u-text > .word {
+  width: auto;
 }
 </style>
 */
@@ -37,6 +57,12 @@ export const textScrub = function (gsapContext) {
     //check if the run prop is set to true
     let runProp = checkRunProp(item, ANIMATION_ID);
     if (runProp === false) return;
+    const config = getAttrConfig(item, ANIMATION_ID, {
+      start: 'top 70%',
+      end: 'bottom 70%',
+      ease: 'power1.out',
+      scrub: 1.5,
+    });
     let splitText;
     const lineMasks = [];
 
@@ -60,9 +86,9 @@ export const textScrub = function (gsapContext) {
         let tl = gsap.timeline({
           scrollTrigger: {
             trigger: line,
-            start: 'top 70%',
-            end: 'bottom 70%',
-            scrub: 1.5,
+            start: config.start,
+            end: config.end,
+            scrub: config.scrub,
           },
         });
         tl.fromTo(
@@ -72,7 +98,7 @@ export const textScrub = function (gsapContext) {
           },
           {
             width: '0%',
-            ease: 'power1.out',
+            ease: config.ease,
             duration: 1,
           }
         );
@@ -83,8 +109,9 @@ export const textScrub = function (gsapContext) {
     function createAnimation() {
       //split the text
       const splitText = SplitText.create(item, {
-        type: 'lines',
+        type: 'lines, words',
         linesClass: 'line',
+        wordsClass: 'word',
         autoSplit: true,
         onSplit: (self) => {
           return animateLines(self);
