@@ -28,12 +28,7 @@ CSS
 .line:only-child > .line-mask {
   height: calc(100% + 0.35em);
 }
-.u-heading > [style*="inline-block"],
-.u-text > [style*="inline-block"] {
-  width: auto;
-}
-.u-heading > .word,
-.u-text > .word {
+[data-ix-textscrub="item"] > [style*="inline-block"]  {
   width: auto;
 }
 </style>
