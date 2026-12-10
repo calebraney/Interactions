@@ -217,6 +217,8 @@ const animateSplit = function (tl, element, opts, baseAnim, splitConfig) {
   // - The load FOUC CSS visibility:hidden is overridden
   // - Text remains visible after SplitText reverts (split spans are removed)
   tl.set(element, { autoAlpha: 1 }, opts.position);
+  // Every split tween starts where the set() landed, including re-splits
+  const startTime = tl.recent().startTime();
   // Resolve rich text wrapper to the actual text element for SplitText
   const target = resolveRichTextTarget(element);
 
@@ -227,14 +229,27 @@ const animateSplit = function (tl, element, opts, baseAnim, splitConfig) {
     chars: opts.staggerChars,
   };
 
+  // RE-SPLIT NOTE: autoSplit re-splits when the width changes or fonts finish
+  // loading. Do NOT return the tween from onSplit, and never kill() it: either
+  // way GSAP kills this nested tween, and that takes the parent timeline's
+  // ScrollTrigger with it. The new split units are left at the from-state
+  // (hidden) and never animate in. Instead, tl.remove() the old tween and carry
+  // its progress over to the new one.
+  let tween;
   SplitText.create(target, {
     type: splitConfig.type,
     // Class names make individual units targetable via CSS if needed
     ...(splitConfig.wordsClass && { wordsClass: splitConfig.wordsClass }),
     ...(splitConfig.linesClass && { linesClass: splitConfig.linesClass }),
     ...(splitConfig.charsClass && { charsClass: splitConfig.charsClass }),
-    autoSplit: true, // automatically re-splits on container resize
+    autoSplit: true, // automatically re-splits on container resize / font load
     onSplit(self) {
+      // Keep the previous tween's progress, then remove it from the timeline
+      let time = 0;
+      if (tween) {
+        time = tween.totalTime();
+        tl.remove(tween);
+      }
       // Build animation vars from the base definition + stagger for each unit
       const fromVars = {
         ...baseAnim.from,
@@ -242,11 +257,12 @@ const animateSplit = function (tl, element, opts, baseAnim, splitConfig) {
         ease: opts.ease,
         stagger: staggerByType[splitConfig.staggerKey],
       };
-      const tween = tl.from(self[splitConfig.itemsKey], fromVars, '<');
+      tween = tl.from(self[splitConfig.itemsKey], fromVars, startTime);
+      if (time) tween.totalTime(time);
       // Revert the SplitText DOM changes once the animation completes to keep
       // the DOM clean and avoid any layout side-effects from split nodes
+      // (reverting also stops autoSplit, so no re-split can hide the text later)
       tween.eventCallback('onComplete', () => self.revert());
-      return tween;
     },
   });
 };
