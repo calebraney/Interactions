@@ -1,0 +1,108 @@
+<script>
+  (function () {
+    // ─────────────────────────────────────────────────────────────────────────────
+    // Swaps the dining hours / pricing text for today's CMS entry.
+    //
+    // Lookup order:
+    //   1. a CMS item whose date matches today
+    //   2. the "weekends" default item (Sat/Sun) or "weekdays" default item (Mon–Fri)
+    //   3. otherwise the static text on the page is left as-is
+    // An item with an empty field also leaves that field's static text as-is.
+    //
+    // ROLES — data-ix-dining="{role}"
+    //   wrap ........... section root
+    //   hours-text ..... visible hours rich text to replace
+    //   pricing-text ... visible pricing rich text to replace
+    //   item ........... hidden CMS item
+    //   hours .......... rich text inside an item
+    //   pricing ........ rich text inside an item
+    //
+    // ITEM OPTIONS — on [data-ix-dining="item"]
+    //   data-ix-dining-default ... "weekdays" or "weekends" marks a default item
+    //   data-ix-dining-date ...... the item's override date (CMS date field). Any format
+    //                           Webflow outputs works, e.g. "December 25, 2026" or "2026-12-25"
+    //
+    // "Today" is calculated in TIMEZONE so every visitor sees the dining room's day.
+    // ─────────────────────────────────────────────────────────────────────────────
+
+    const TIMEZONE = 'America/Los_Angeles';
+    const WEEKDAYS = 'weekdays';
+    const WEEKENDS = 'weekends';
+
+    const ATTR = 'data-ix-dining';
+    const WRAP = `[${ATTR}="wrap"]`;
+    const ITEM = `[${ATTR}="item"]`;
+    const HOURS = `[${ATTR}="hours"]`;
+    const PRICING = `[${ATTR}="pricing"]`;
+    const HOURS_TEXT = `[${ATTR}="hours-text"]`;
+    const PRICING_TEXT = `[${ATTR}="pricing-text"]`;
+
+    // "YYYY-MM-DD" for a Date as seen in TIMEZONE
+    const toKey = (date) =>
+      new Intl.DateTimeFormat('en-CA', {
+        timeZone: TIMEZONE,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(date);
+
+    // "YYYY-MM-DD" for a CMS date string, ignoring any time / timezone it carries
+    const parseDateKey = (value) => {
+      if (!value) return null;
+      const iso = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+      const date = new Date(value);
+      if (isNaN(date)) return null;
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+    };
+
+    const isWeekend = (date) => {
+      const day = new Intl.DateTimeFormat('en-US', { timeZone: TIMEZONE, weekday: 'short' }).format(
+        date
+      );
+      return day === 'Sat' || day === 'Sun';
+    };
+
+    const hasContent = (el) => el && el.textContent.replace(/[\s​-‍﻿]/g, '') !== '';
+
+    const swap = (target, source) => {
+      if (!target || !hasContent(source)) return;
+      target.innerHTML = source.innerHTML;
+      // Webflow rich text leaves empty <p>&zwj;</p> lines at the end
+      while (target.lastElementChild?.tagName === 'P' && !hasContent(target.lastElementChild)) {
+        target.lastElementChild.remove();
+      }
+    };
+
+    const init = () => {
+      const wraps = document.querySelectorAll(WRAP);
+      if (wraps.length === 0) return;
+
+      const now = new Date();
+      const todayKey = toKey(now);
+      const defaultType = isWeekend(now) ? WEEKENDS : WEEKDAYS;
+
+      wraps.forEach((wrap) => {
+        const items = [...wrap.querySelectorAll(ITEM)];
+        if (items.length === 0) return;
+
+        const match =
+          items.find((item) => parseDateKey(item.getAttribute(`${ATTR}-date`)) === todayKey) ||
+          items.find(
+            (item) => item.getAttribute(`${ATTR}-default`)?.trim().toLowerCase() === defaultType
+          );
+        if (!match) return;
+
+        swap(wrap.querySelector(HOURS_TEXT), match.querySelector(HOURS));
+        swap(wrap.querySelector(PRICING_TEXT), match.querySelector(PRICING));
+      });
+    };
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', init);
+    } else {
+      init();
+    }
+  })();
+</script>
