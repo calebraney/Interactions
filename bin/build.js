@@ -6,6 +6,7 @@ const PRODUCTION = process.env.NODE_ENV === 'production';
 const LIVE_RELOAD = !PRODUCTION;
 const SERVE_PORT = 3000;
 const SERVE_ORIGIN = `http://localhost:${SERVE_PORT}`;
+const CORS_ORIGINS = ['https://*.webflow.io', 'https://*.webflow.com'];
 
 const context = await esbuild.context({
   bundle: true,
@@ -23,6 +24,7 @@ await context
   .serve({
     servedir: BUILD_DIRECTORY,
     port: SERVE_PORT,
+    cors: { origin: CORS_ORIGINS },
   })
   .then(() => {
     //log to console
