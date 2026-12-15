@@ -1,0 +1,525 @@
+<!-- ═══════════════════════════════════════════════════════════════════════════
+     Zip Code Locator — find the nearest locations (clinics, stores, offices)
+     Paste into Webflow → Site Settings → Custom Code → Footer Code
+     (or a page-level footer). No dependencies; safe to include site-wide —
+     it exits immediately on pages with no [data-ix-locator="wrap"].
+     ═══════════════════════════════════════════════════════════════════════ -->
+<script>
+(function () {
+// ─────────────────────────────────────────────────────────────────────────────
+// Zip Code Locator
+//
+// A visitor enters a zip code (or uses their location) and the CMS cards are
+// sorted by straight-line distance, filtered by radius and labelled with the
+// distance. Zip → coordinates comes from a static US Census file
+// (data/us-zip-coordinates.json, ~250 KB gzipped), fetched once on first use.
+// No API keys, no accounts, no per-search cost.
+//
+// ROLES — data-ix-locator="{role}"
+//   wrap ......... component root (options below go here)
+//   input ........ zip code text field. Inside a Webflow form or not — a form's
+//                  submit is intercepted so Webflow never sends it
+//   submit ....... optional search button (only needed outside a form)
+//   radius ....... optional select of radius values; "0" or "any" = no limit
+//   geolocate .... optional "Use my location" button (hidden if unsupported)
+//   reset ........ optional button that clears the search
+//   list ......... optional Collection List (.w-dyn-items) the sorted cards are
+//                  placed in. With several lists (100-item limit) every card
+//                  moves into the first one
+//   item ......... one location card (the Collection Item). Needs coordinates:
+//                    data-ix-locator-lat / data-ix-locator-lng, or
+//                    data-ix-locator-zip (uses the zip's centre point)
+//                  optional data-ix-locator-address for the directions link
+//   distance ..... text inside an item that receives "4.2 mi"
+//   directions ... link inside an item; gets a Google Maps directions URL when
+//                  its href is empty or "#"
+//   count ........ text that receives the result summary (live region)
+//   error ........ text shown with the error message (invalid / unknown zip,
+//                  location denied). Hidden on load
+//   empty ........ shown when nothing is within the radius. Hidden on load
+//   fallback ..... shown when nothing is within the radius and the nearest
+//                  fallback-count locations are shown instead. Hidden on load
+//
+// OPTIONS — on [data-ix-locator="wrap"]
+//   data-ix-locator-radius ........... default radius when there is no select (25; 0 = any)
+//   data-ix-locator-unit ............. 'mi' | 'km' (mi)
+//   data-ix-locator-limit ............ max results shown, 0 = all (0)
+//   data-ix-locator-fallback-count ... nearest N shown when none are in range, 0 = off (3)
+//   data-ix-locator-show-initial ..... show all cards before a search (true)
+//   data-ix-locator-auto-search ...... search as soon as 5 digits are typed (true)
+//   data-ix-locator-url-param ........ query param that pre-fills a search, '' = off (zip)
+//   data-ix-locator-decimals ......... decimals in the distance (1)
+//   data-ix-locator-distance-text .... distance template ('{distance} {unit}')
+//   data-ix-locator-count-text ....... summary template
+//                                      ('{count} location{s} within {radius} {unit} of {place}')
+//   data-ix-locator-count-text-any ... summary when radius is "any"
+//                                      ('{count} location{s} near {place}')
+//     summary tokens: {count} {s} ("s" unless 1) {radius} {unit} {place} {zip}
+//   data-ix-locator-location-label ... {place} for geolocation searches ('your location')
+//   data-ix-locator-invalid-text ..... error for a malformed zip
+//   data-ix-locator-not-found-text ... error for a zip not in the data
+//   data-ix-locator-geo-error-text ... error when location is denied or fails
+//   data-ix-locator-load-error-text .. error when the zip data fails to load
+//   data-ix-locator-hidden-class ..... class toggled instead of display:none ('')
+//   data-ix-locator-data-url ......... zip data JSON (defaults to the jsDelivr copy)
+//
+// ELEMENT OPTION — on error / empty / fallback / item
+//   data-ix-locator-display .......... display value when shown (block)
+//
+// STATE CLASSES — on the wrap
+//   is-loading (fetching data / location), is-searched, is-empty
+//
+// Distances are straight-line from the zip's centre point, so they are
+// approximate — say "about" in the design.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const locator = function () {
+  const ANIMATION_ID = 'locator';
+  const ATTR = `data-ix-${ANIMATION_ID}`;
+  const role = (name) => `[${ATTR}="${name}"]`;
+
+  const WRAP = role('wrap');
+  const INPUT = role('input');
+  const SUBMIT = role('submit');
+  const RADIUS = role('radius');
+  const GEOLOCATE = role('geolocate');
+  const RESET = role('reset');
+  const LIST = role('list');
+  const ITEM = role('item');
+  const DISTANCE = role('distance');
+  const DIRECTIONS = role('directions');
+  const COUNT = role('count');
+  const ERROR = role('error');
+  const EMPTY = role('empty');
+  const FALLBACK = role('fallback');
+
+  const DEFAULT_DATA_URL =
+    'https://cdn.jsdelivr.net/gh/calebraney/Interactions@master/project-embeds/data/us-zip-coordinates.json';
+  const EARTH_RADIUS = { mi: 3958.8, km: 6371 };
+
+  // ─── Local helpers ──────────────────────────────────────────────────────────
+  // Copies of the library utilities so the file stays portable.
+  const attr = function (defaultVal, attrVal) {
+    const defaultValType = typeof defaultVal;
+    if (typeof attrVal !== 'string' || attrVal.trim() === '') return defaultVal;
+    if (attrVal.toLowerCase() === 'true' && defaultValType === 'boolean') return true;
+    if (attrVal.toLowerCase() === 'false' && defaultValType === 'boolean') return false;
+    if (isNaN(attrVal) && defaultValType === 'string') return attrVal;
+    if (!isNaN(attrVal) && defaultValType === 'number') return +attrVal;
+    return defaultVal;
+  };
+
+  const getAttrConfig = function (element, prefix, defaults) {
+    const config = {};
+    for (const [key, defaultVal] of Object.entries(defaults)) {
+      const kebabKey = key.replace(/([A-Z])/g, '-$1').toLowerCase();
+      config[key] = attr(defaultVal, element.getAttribute(`data-ix-${prefix}-${kebabKey}`));
+    }
+    return config;
+  };
+
+  const template = (text, values) =>
+    text.replace(/\{(\w+)\}/g, (match, key) => (key in values ? values[key] : match));
+
+  // Great-circle distance between two [lat, lng] points
+  const haversine = function (a, b, unit) {
+    const rad = (deg) => (deg * Math.PI) / 180;
+    const dLat = rad(b[0] - a[0]);
+    const dLng = rad(b[1] - a[1]);
+    const h =
+      Math.sin(dLat / 2) ** 2 + Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(dLng / 2) ** 2;
+    return 2 * (EARTH_RADIUS[unit] || EARTH_RADIUS.mi) * Math.asin(Math.sqrt(h));
+  };
+
+  // The zip file is shared by every locator on the page and fetched once per URL.
+  const dataCache = {};
+  const loadZipData = function (url) {
+    if (!dataCache[url]) {
+      dataCache[url] = fetch(url)
+        .then((response) => {
+          if (!response.ok) throw new Error(`Zip data request failed: ${response.status}`);
+          return response.json();
+        })
+        .catch((error) => {
+          delete dataCache[url]; // allow a retry on the next search
+          throw error;
+        });
+    }
+    return dataCache[url];
+  };
+
+  const wraps = [...document.querySelectorAll(WRAP)];
+  if (wraps.length === 0) return;
+
+  wraps.forEach((wrap) => {
+    // Guard: per-instance opt-out via data-ix-locator-run="false"
+    if (attr(true, wrap.getAttribute(`${ATTR}-run`)) === false) return;
+
+    const config = getAttrConfig(wrap, ANIMATION_ID, {
+      radius: 25,
+      unit: 'mi',
+      limit: 0,
+      fallbackCount: 3,
+      showInitial: true,
+      autoSearch: true,
+      urlParam: 'zip',
+      decimals: 1,
+      distanceText: '{distance} {unit}',
+      countText: '{count} location{s} within {radius} {unit} of {place}',
+      countTextAny: '{count} location{s} near {place}',
+      locationLabel: 'your location',
+      invalidText: 'Please enter a 5-digit zip code.',
+      notFoundText: "We couldn't find that zip code. Please try a nearby one.",
+      geoErrorText: "We couldn't get your location. Please enter a zip code instead.",
+      loadErrorText: 'Location data failed to load. Please try again.',
+      hiddenClass: '',
+      dataUrl: DEFAULT_DATA_URL,
+    });
+    const unit = config.unit === 'km' ? 'km' : 'mi';
+
+    const input = wrap.querySelector(INPUT);
+    const submitButton = wrap.querySelector(SUBMIT);
+    const radiusSelect = wrap.querySelector(RADIUS);
+    const geolocateButton = wrap.querySelector(GEOLOCATE);
+    const resetButton = wrap.querySelector(RESET);
+    const lists = [...wrap.querySelectorAll(LIST)];
+    const countEl = wrap.querySelector(COUNT);
+    const errorEl = wrap.querySelector(ERROR);
+    const emptyEl = wrap.querySelector(EMPTY);
+    const fallbackEl = wrap.querySelector(FALLBACK);
+    const form = input?.closest('form');
+
+    if (!input && !geolocateButton) {
+      console.warn('Locator: missing [data-ix-locator="input"] in', wrap);
+      return;
+    }
+
+    // ─── Show / hide ──────────────────────────────────────────────────────────
+    const setVisible = function (el, visible) {
+      if (!el) return;
+      if (config.hiddenClass) {
+        el.classList.toggle(config.hiddenClass, !visible);
+        return;
+      }
+      if (!visible) {
+        el.style.display = 'none';
+        return;
+      }
+      el.style.display = '';
+      if (getComputedStyle(el).display === 'none') {
+        el.style.display = el.getAttribute(`${ATTR}-display`) || 'block';
+      }
+    };
+
+    // ─── Items ────────────────────────────────────────────────────────────────
+    // Items are re-read on every search so cards added later (Finsweet CMS Load,
+    // a second Collection List) are included. Each keeps its original position.
+    const itemState = new WeakMap();
+    let itemCounter = 0;
+    const getItems = function () {
+      return [...wrap.querySelectorAll(ITEM)].map((el) => {
+        if (!itemState.has(el)) {
+          const distanceEl = el.querySelector(DISTANCE);
+          itemState.set(el, {
+            order: itemCounter++,
+            parent: el.parentElement,
+            distanceEl,
+            distanceText: distanceEl ? distanceEl.textContent : '',
+          });
+        }
+        return el;
+      });
+    };
+
+    const getItemCoords = function (el, zipData) {
+      const lat = parseFloat(el.getAttribute(`${ATTR}-lat`));
+      const lng = parseFloat(el.getAttribute(`${ATTR}-lng`));
+      if (!isNaN(lat) && !isNaN(lng)) return [lat, lng];
+      const zip = cleanZip(el.getAttribute(`${ATTR}-zip`));
+      if (zip && zipData && zipData[zip]) return zipData[zip];
+      return null;
+    };
+
+    const setDirections = function (el, coords) {
+      const link = el.querySelector(DIRECTIONS);
+      if (!link) return;
+      const href = (link.getAttribute('href') || '').trim();
+      if (href && href !== '#') return;
+      const address = el.getAttribute(`${ATTR}-address`);
+      const destination = address && address.trim() ? address.trim() : coords.join(',');
+      link.href = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}`;
+      if (!link.target) link.target = '_blank';
+      link.rel = 'noopener';
+    };
+
+    // Puts cards back in a given order. With a list role, every card goes into
+    // the first list; otherwise each card stays in its own parent.
+    const placeItems = function (items) {
+      items.forEach((el) => {
+        const parent = lists[0] || itemState.get(el).parent;
+        if (parent) parent.appendChild(el);
+      });
+    };
+
+    // ─── Messages ─────────────────────────────────────────────────────────────
+    const countDefault = countEl ? countEl.textContent : '';
+    if (countEl) {
+      countEl.setAttribute('aria-live', 'polite');
+      countEl.setAttribute('role', 'status');
+    }
+    if (errorEl) errorEl.setAttribute('aria-live', 'polite');
+
+    const showError = function (message) {
+      clearMessages();
+      if (errorEl) {
+        errorEl.textContent = message;
+        setVisible(errorEl, true);
+      } else {
+        console.warn('Locator:', message);
+      }
+      if (input) input.setAttribute('aria-invalid', 'true');
+    };
+    const clearMessages = function () {
+      setVisible(errorEl, false);
+      setVisible(emptyEl, false);
+      setVisible(fallbackEl, false);
+      if (input) input.removeAttribute('aria-invalid');
+    };
+
+    const setLoading = (loading) => wrap.classList.toggle('is-loading', loading);
+
+    // ─── Radius ───────────────────────────────────────────────────────────────
+    const getRadius = function () {
+      if (!radiusSelect) return config.radius;
+      const value = String(radiusSelect.value || '').trim().toLowerCase();
+      const number = parseFloat(value);
+      return isNaN(number) ? 0 : number; // "any", "" → no limit
+    };
+
+    // ─── Zip input ────────────────────────────────────────────────────────────
+    function cleanZip(value) {
+      const match = String(value || '').trim().match(/^(\d{5})(?:[\s-]?\d{4})?$/);
+      return match ? match[1] : null;
+    }
+
+    if (input) {
+      if (!input.hasAttribute('inputmode')) input.setAttribute('inputmode', 'numeric');
+      if (!input.hasAttribute('autocomplete')) input.setAttribute('autocomplete', 'postal-code');
+      if (!input.hasAttribute('maxlength')) input.setAttribute('maxlength', '10');
+    }
+
+    // ─── Search ───────────────────────────────────────────────────────────────
+    let searchId = 0; // ignores results from a search that a newer one replaced
+    let lastOrigin = null;
+
+    const showResults = function (origin, zipData) {
+      const radius = getRadius();
+      const items = getItems();
+      const measured = [];
+      const unplaced = [];
+      items.forEach((el) => {
+        const coords = getItemCoords(el, zipData);
+        if (!coords) {
+          unplaced.push(el);
+          return;
+        }
+        setDirections(el, coords);
+        measured.push({ el, distance: haversine(origin.coords, coords, unit) });
+      });
+      if (unplaced.length) {
+        console.warn(`Locator: ${unplaced.length} item(s) have no coordinates and were hidden`, unplaced);
+      }
+
+      measured.sort((a, b) => a.distance - b.distance);
+      let results = radius > 0 ? measured.filter((m) => m.distance <= radius) : measured;
+      let usedFallback = false;
+      if (results.length === 0 && config.fallbackCount > 0) {
+        results = measured.slice(0, config.fallbackCount);
+        usedFallback = results.length > 0;
+      }
+      if (config.limit > 0) results = results.slice(0, config.limit);
+
+      const shown = new Set(results.map((r) => r.el));
+      results.forEach(({ el, distance }) => {
+        const { distanceEl } = itemState.get(el);
+        if (distanceEl) {
+          distanceEl.textContent = template(config.distanceText, {
+            distance: distance.toFixed(config.decimals),
+            unit,
+          });
+        }
+      });
+      placeItems([...results.map((r) => r.el), ...items.filter((el) => !shown.has(el))]);
+      items.forEach((el) => setVisible(el, shown.has(el)));
+
+      clearMessages();
+      const inRange = usedFallback ? 0 : results.length;
+      setVisible(emptyEl, inRange === 0 && !usedFallback);
+      setVisible(fallbackEl, usedFallback);
+      if (countEl) {
+        countEl.textContent = template(radius > 0 ? config.countText : config.countTextAny, {
+          count: inRange,
+          s: inRange === 1 ? '' : 's',
+          radius,
+          unit,
+          place: origin.label,
+          zip: origin.label,
+        });
+      }
+      wrap.classList.add('is-searched');
+      wrap.classList.toggle('is-empty', inRange === 0);
+    };
+
+    const runSearch = async function (origin) {
+      const id = ++searchId;
+      lastOrigin = origin;
+      setLoading(true);
+      let zipData = null;
+      try {
+        zipData = await loadZipData(config.dataUrl);
+      } catch (error) {
+        // Zip-only searches need the data; a geolocation search can still
+        // rank items that carry their own lat/lng.
+        if (!origin.coords) {
+          if (id === searchId) {
+            setLoading(false);
+            showError(config.loadErrorText);
+          }
+          return;
+        }
+        console.warn('Locator:', error);
+      }
+      if (id !== searchId) return;
+      setLoading(false);
+
+      if (!origin.coords) {
+        const coords = zipData[origin.zip];
+        if (!coords) {
+          lastOrigin = null;
+          showError(config.notFoundText);
+          return;
+        }
+        origin = { ...origin, coords };
+        lastOrigin = origin;
+      }
+      showResults(origin, zipData);
+    };
+
+    const searchZip = function (value) {
+      const zip = cleanZip(value);
+      if (!zip) {
+        showError(config.invalidText);
+        return;
+      }
+      runSearch({ zip, label: zip });
+    };
+
+    const reset = function () {
+      searchId++;
+      lastOrigin = null;
+      setLoading(false);
+      clearMessages();
+      const items = getItems();
+      items.sort((a, b) => itemState.get(a).order - itemState.get(b).order);
+      placeItems(items);
+      items.forEach((el) => {
+        const { distanceEl, distanceText } = itemState.get(el);
+        if (distanceEl) distanceEl.textContent = distanceText;
+        setVisible(el, config.showInitial);
+      });
+      if (countEl) countEl.textContent = countDefault;
+      wrap.classList.remove('is-searched', 'is-empty');
+    };
+
+    // ─── Events ───────────────────────────────────────────────────────────────
+    // Capture-phase listener on the form stops Webflow's form handler (bound on
+    // document) from ever submitting the zip.
+    if (form && wrap.contains(form)) {
+      form.addEventListener(
+        'submit',
+        (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (input) searchZip(input.value);
+        },
+        true
+      );
+    }
+    if (input) {
+      input.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' || form) return; // forms handle Enter via submit
+        event.preventDefault();
+        searchZip(input.value);
+      });
+      input.addEventListener('input', () => {
+        const value = input.value.trim();
+        if (value === '') {
+          reset();
+          return;
+        }
+        if (config.autoSearch && /^\d{5}$/.test(value)) searchZip(value);
+      });
+      // Warm the data so the first search feels instant
+      const preload = () => loadZipData(config.dataUrl).catch(() => {});
+      input.addEventListener('focus', preload, { once: true });
+    }
+    submitButton?.addEventListener('click', (event) => {
+      event.preventDefault();
+      if (input) searchZip(input.value);
+    });
+    resetButton?.addEventListener('click', (event) => {
+      event.preventDefault();
+      if (input) input.value = '';
+      reset();
+    });
+    radiusSelect?.addEventListener('change', () => {
+      if (lastOrigin) runSearch(lastOrigin);
+    });
+
+    if (geolocateButton) {
+      if (!('geolocation' in navigator)) {
+        setVisible(geolocateButton, false);
+      } else {
+        geolocateButton.addEventListener('click', (event) => {
+          event.preventDefault();
+          const id = ++searchId;
+          setLoading(true);
+          navigator.geolocation.getCurrentPosition(
+            (position) => {
+              if (id !== searchId) return;
+              if (input) input.value = '';
+              runSearch({
+                coords: [position.coords.latitude, position.coords.longitude],
+                label: config.locationLabel,
+              });
+            },
+            () => {
+              if (id !== searchId) return;
+              setLoading(false);
+              showError(config.geoErrorText);
+            },
+            { timeout: 10000, maximumAge: 600000 }
+          );
+        });
+      }
+    }
+
+    // ─── Initial state ────────────────────────────────────────────────────────
+    reset();
+    const paramZip = config.urlParam
+      ? new URLSearchParams(window.location.search).get(config.urlParam)
+      : null;
+    if (paramZip && input) {
+      input.value = paramZip;
+      searchZip(paramZip);
+    }
+  });
+};
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', locator);
+} else {
+  locator();
+}
+})();
+</script>
