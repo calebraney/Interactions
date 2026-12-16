@@ -35,7 +35,8 @@
 //                  data-ix-locator-address is empty
 //   distance ..... text inside an item that receives "4.2 mi". Hidden until a search
 //   directions ... link or button inside an item, or a wrapper around one; opens
-//                  Google Maps directions. A link with a real href is left alone
+//                  Google Maps directions. A link already set (e.g. from a CMS
+//                  field) is left alone
 //   count ........ text(s) that receive the result summary (first is a live region)
 //   error ........ shown when the zip is invalid or unknown, with the cards hidden.
 //                  Use as many as needed: a plain text element receives the
@@ -258,11 +259,15 @@ const locator = function () {
     const setDirections = function (el) {
       const target = el.querySelector(DIRECTIONS);
       if (!target) return;
-      const link = target.matches('a, button') ? target : target.querySelector('a, button');
-      if (!link) return;
-      const isLink = link.tagName === 'A';
-      const href = (link.getAttribute('href') || '').trim();
-      if (isLink && href && href !== '#') return;
+      const controls = target.matches('a, button')
+        ? [target]
+        : [...target.querySelectorAll('a, button')];
+      // A link set in the CMS always wins; an empty one renders as "#", blank or a button
+      const hasLink = controls.some((control) => {
+        const href = (control.getAttribute('href') || '').trim();
+        return href !== '' && href !== '#';
+      });
+      if (controls.length === 0 || hasLink) return;
       // Multi-line CMS addresses become one line: "926 Ridge Road, Munster, IN 46321"
       const rawAddress =
         (el.getAttribute(`${ATTR}-address`) || '').trim() ||
@@ -277,13 +282,17 @@ const locator = function () {
       const destination = address || (coords && coords.join(','));
       if (!destination) return;
       const url = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}`;
-      if (!isLink) {
-        link.addEventListener('click', () => window.open(url, '_blank', 'noopener'));
-        return;
-      }
-      link.href = url;
-      if (!link.target) link.target = '_blank';
-      link.rel = 'noopener';
+      controls.forEach((control) => {
+        if (control.tagName !== 'A') {
+          control.addEventListener('click', () => window.open(url, '_blank', 'noopener'));
+          return;
+        }
+        control.href = url;
+        if (!control.target) control.target = '_blank';
+        control.rel = 'noopener';
+        // Webflow hides elements whose CMS binding is empty
+        control.classList.remove('w-dyn-bind-empty');
+      });
     };
 
     // Puts cards back in a given order. With a list role, every card goes into
