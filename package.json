@@ -13,7 +13,8 @@
   "type": "module",
   "scripts": {
     "build": "cross-env NODE_ENV=production node ./bin/build.js",
-    "dev": "cross-env NODE_ENV=development node ./bin/build.js"
+    "dev": "cross-env NODE_ENV=development node ./bin/build.js",
+    "dev:embeds": "node ./bin/embed-dev.js"
   },
   "devDependencies": {
     "cross-env": "^7.0.3",

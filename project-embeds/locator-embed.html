@@ -22,7 +22,8 @@
 //   submit ....... optional search button (only needed outside a form)
 //   radius ....... optional select of radius values; "0" or "any" = no limit
 //   geolocate .... optional "Use my location" button (hidden if unsupported)
-//   reset ........ optional button that clears the search
+//   reset ........ optional button(s) that clear the search. Not needed on a
+//                  type="reset" button inside the same form as the input
 //   list ......... optional Collection List (.w-dyn-items) the sorted cards are
 //                  placed in. With several lists (100-item limit) every card
 //                  moves into the first one
@@ -30,15 +31,20 @@
 //                    data-ix-locator-lat / data-ix-locator-lng, or
 //                    data-ix-locator-zip (uses the zip's centre point)
 //                  optional data-ix-locator-address for the directions link
-//   distance ..... text inside an item that receives "4.2 mi"
-//   directions ... link inside an item; gets a Google Maps directions URL when
-//                  its href is empty or "#"
-//   count ........ text that receives the result summary (live region)
-//   error ........ text shown with the error message (invalid / unknown zip,
-//                  location denied). Hidden on load
+//   address ...... text inside an item, used for the directions link when
+//                  data-ix-locator-address is empty
+//   distance ..... text inside an item that receives "4.2 mi". Hidden until a search
+//   directions ... link or button inside an item, or a wrapper around one; opens
+//                  Google Maps directions. A link with a real href is left alone
+//   count ........ text(s) that receive the result summary (first is a live region)
+//   error ........ shown when the zip is invalid or unknown, with the cards hidden.
+//                  Use as many as needed: a plain text element receives the
+//                  specific message, an element with children keeps its own text.
+//                  Hidden on load
 //   empty ........ shown when nothing is within the radius. Hidden on load
-//   fallback ..... shown when nothing is within the radius and the nearest
-//                  fallback-count locations are shown instead. Hidden on load
+//   fallback ..... optional; when present and nothing is within the radius, it is
+//                  shown with the nearest fallback-count locations. Without it
+//                  the empty element is shown instead. Hidden on load
 //
 // OPTIONS — on [data-ix-locator="wrap"]
 //   data-ix-locator-radius ........... default radius when there is no select (25; 0 = any)
@@ -46,15 +52,18 @@
 //   data-ix-locator-limit ............ max results shown, 0 = all (0)
 //   data-ix-locator-fallback-count ... nearest N shown when none are in range, 0 = off (3)
 //   data-ix-locator-show-initial ..... show all cards before a search (true)
-//   data-ix-locator-auto-search ...... search as soon as 5 digits are typed (true)
+//   data-ix-locator-auto-search ...... search while typing, without pressing enter (true)
+//   data-ix-locator-debounce ......... ms to wait after the last keystroke (500). An
+//                                      incomplete zip waits twice as long before the error
 //   data-ix-locator-url-param ........ query param that pre-fills a search, '' = off (zip)
 //   data-ix-locator-decimals ......... decimals in the distance (1)
 //   data-ix-locator-distance-text .... distance template ('{distance} {unit}')
 //   data-ix-locator-count-text ....... summary template
-//                                      ('{count} location{s} within {radius} {unit} of {place}')
+//                                      ('{count} location{s} in a {radius} {unitName} radius')
 //   data-ix-locator-count-text-any ... summary when radius is "any"
 //                                      ('{count} location{s} near {place}')
-//     summary tokens: {count} {s} ("s" unless 1) {radius} {unit} {place} {zip}
+//     summary tokens: {count} {s} ("s" unless 1) {radius} {unit} {unitName} {place} {zip}
+//   data-ix-locator-count-text-initial summary before a search ('{count} location{s}')
 //   data-ix-locator-location-label ... {place} for geolocation searches ('your location')
 //   data-ix-locator-invalid-text ..... error for a malformed zip
 //   data-ix-locator-not-found-text ... error for a zip not in the data
@@ -67,7 +76,7 @@
 //   data-ix-locator-display .......... display value when shown (block)
 //
 // STATE CLASSES — on the wrap
-//   is-loading (fetching data / location), is-searched, is-empty
+//   is-loading (fetching data / location), is-searched, is-empty, is-error
 //
 // Distances are straight-line from the zip's centre point, so they are
 // approximate — say "about" in the design.
@@ -86,6 +95,7 @@ const locator = function () {
   const RESET = role('reset');
   const LIST = role('list');
   const ITEM = role('item');
+  const ADDRESS = role('address');
   const DISTANCE = role('distance');
   const DIRECTIONS = role('directions');
   const COUNT = role('count');
@@ -162,11 +172,13 @@ const locator = function () {
       fallbackCount: 3,
       showInitial: true,
       autoSearch: true,
+      debounce: 500,
       urlParam: 'zip',
       decimals: 1,
       distanceText: '{distance} {unit}',
-      countText: '{count} location{s} within {radius} {unit} of {place}',
+      countText: '{count} location{s} in a {radius} {unitName} radius',
       countTextAny: '{count} location{s} near {place}',
+      countTextInitial: '{count} location{s}',
       locationLabel: 'your location',
       invalidText: 'Please enter a 5-digit zip code.',
       notFoundText: "We couldn't find that zip code. Please try a nearby one.",
@@ -181,10 +193,10 @@ const locator = function () {
     const submitButton = wrap.querySelector(SUBMIT);
     const radiusSelect = wrap.querySelector(RADIUS);
     const geolocateButton = wrap.querySelector(GEOLOCATE);
-    const resetButton = wrap.querySelector(RESET);
+    const resetButtons = [...wrap.querySelectorAll(RESET)];
     const lists = [...wrap.querySelectorAll(LIST)];
-    const countEl = wrap.querySelector(COUNT);
-    const errorEl = wrap.querySelector(ERROR);
+    const countEls = [...wrap.querySelectorAll(COUNT)];
+    const errorEls = [...wrap.querySelectorAll(ERROR)];
     const emptyEl = wrap.querySelector(EMPTY);
     const fallbackEl = wrap.querySelector(FALLBACK);
     const form = input?.closest('form');
@@ -207,7 +219,8 @@ const locator = function () {
       }
       el.style.display = '';
       if (getComputedStyle(el).display === 'none') {
-        el.style.display = el.getAttribute(`${ATTR}-display`) || 'block';
+        // "important" so it also beats utility classes like .u-hide
+        el.style.setProperty('display', el.getAttribute(`${ATTR}-display`) || 'block', 'important');
       }
     };
 
@@ -224,8 +237,8 @@ const locator = function () {
             order: itemCounter++,
             parent: el.parentElement,
             distanceEl,
-            distanceText: distanceEl ? distanceEl.textContent : '',
           });
+          setDirections(el);
         }
         return el;
       });
@@ -240,14 +253,35 @@ const locator = function () {
       return null;
     };
 
-    const setDirections = function (el, coords) {
-      const link = el.querySelector(DIRECTIONS);
+    // Runs once per card, so links also work before a search. Never uses the zip's
+    // centre point: that would send visitors to the wrong place.
+    const setDirections = function (el) {
+      const target = el.querySelector(DIRECTIONS);
+      if (!target) return;
+      const link = target.matches('a, button') ? target : target.querySelector('a, button');
       if (!link) return;
+      const isLink = link.tagName === 'A';
       const href = (link.getAttribute('href') || '').trim();
-      if (href && href !== '#') return;
-      const address = el.getAttribute(`${ATTR}-address`);
-      const destination = address && address.trim() ? address.trim() : coords.join(',');
-      link.href = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}`;
+      if (isLink && href && href !== '#') return;
+      // Multi-line CMS addresses become one line: "926 Ridge Road, Munster, IN 46321"
+      const rawAddress =
+        (el.getAttribute(`${ATTR}-address`) || '').trim() ||
+        el.querySelector(ADDRESS)?.textContent ||
+        '';
+      const address = rawAddress
+        .split(/\s*(?:\r?\n|<br\s*\/?>)\s*/i)
+        .map((line) => line.trim().replace(/,$/, ''))
+        .filter(Boolean)
+        .join(', ');
+      const coords = getItemCoords(el, null);
+      const destination = address || (coords && coords.join(','));
+      if (!destination) return;
+      const url = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}`;
+      if (!isLink) {
+        link.addEventListener('click', () => window.open(url, '_blank', 'noopener'));
+        return;
+      }
+      link.href = url;
       if (!link.target) link.target = '_blank';
       link.rel = 'noopener';
     };
@@ -262,25 +296,42 @@ const locator = function () {
     };
 
     // ─── Messages ─────────────────────────────────────────────────────────────
-    const countDefault = countEl ? countEl.textContent : '';
-    if (countEl) {
-      countEl.setAttribute('aria-live', 'polite');
-      countEl.setAttribute('role', 'status');
+    if (countEls[0]) {
+      countEls[0].setAttribute('aria-live', 'polite');
+      countEls[0].setAttribute('role', 'status');
     }
-    if (errorEl) errorEl.setAttribute('aria-live', 'polite');
+    const setCount = function (text, values) {
+      const s = values.count === 1 ? '' : 's';
+      countEls.forEach((el) => (el.textContent = template(text, { ...values, s })));
+    };
+    errorEls.forEach((el) => el.setAttribute('aria-live', 'polite'));
 
     const showError = function (message) {
       clearMessages();
-      if (errorEl) {
-        errorEl.textContent = message;
-        setVisible(errorEl, true);
-      } else {
-        console.warn('Locator:', message);
-      }
-      if (input) input.setAttribute('aria-invalid', 'true');
+      if (errorEls.length === 0) console.warn('Locator:', message);
+      errorEls.forEach((el) => {
+        if (el.children.length === 0) el.textContent = message;
+        setVisible(el, true);
+      });
+      wrap.classList.add('is-error');
     };
+
+    // A bad zip also clears the previous results, so old cards never sit next
+    // to the error
+    const showZipError = function (message) {
+      searchId++;
+      lastOrigin = null;
+      setLoading(false);
+      showError(message);
+      getItems().forEach((el) => setVisible(el, false));
+      setCount(config.countTextInitial, { count: 0 });
+      input.setAttribute('aria-invalid', 'true');
+      wrap.classList.remove('is-searched', 'is-empty');
+    };
+
     const clearMessages = function () {
-      setVisible(errorEl, false);
+      errorEls.forEach((el) => setVisible(el, false));
+      wrap.classList.remove('is-error');
       setVisible(emptyEl, false);
       setVisible(fallbackEl, false);
       if (input) input.removeAttribute('aria-invalid');
@@ -303,8 +354,8 @@ const locator = function () {
     }
 
     if (input) {
-      if (!input.hasAttribute('inputmode')) input.setAttribute('inputmode', 'numeric');
-      if (!input.hasAttribute('autocomplete')) input.setAttribute('autocomplete', 'postal-code');
+      input.setAttribute('inputmode', 'numeric');
+      if (!input.getAttribute('autocomplete')) input.setAttribute('autocomplete', 'postal-code');
       if (!input.hasAttribute('maxlength')) input.setAttribute('maxlength', '10');
     }
 
@@ -323,7 +374,6 @@ const locator = function () {
           unplaced.push(el);
           return;
         }
-        setDirections(el, coords);
         measured.push({ el, distance: haversine(origin.coords, coords, unit) });
       });
       if (unplaced.length) {
@@ -333,7 +383,7 @@ const locator = function () {
       measured.sort((a, b) => a.distance - b.distance);
       let results = radius > 0 ? measured.filter((m) => m.distance <= radius) : measured;
       let usedFallback = false;
-      if (results.length === 0 && config.fallbackCount > 0) {
+      if (results.length === 0 && fallbackEl && config.fallbackCount > 0) {
         results = measured.slice(0, config.fallbackCount);
         usedFallback = results.length > 0;
       }
@@ -347,6 +397,7 @@ const locator = function () {
             distance: distance.toFixed(config.decimals),
             unit,
           });
+          setVisible(distanceEl, true);
         }
       });
       placeItems([...results.map((r) => r.el), ...items.filter((el) => !shown.has(el))]);
@@ -356,16 +407,14 @@ const locator = function () {
       const inRange = usedFallback ? 0 : results.length;
       setVisible(emptyEl, inRange === 0 && !usedFallback);
       setVisible(fallbackEl, usedFallback);
-      if (countEl) {
-        countEl.textContent = template(radius > 0 ? config.countText : config.countTextAny, {
-          count: inRange,
-          s: inRange === 1 ? '' : 's',
-          radius,
-          unit,
-          place: origin.label,
-          zip: origin.label,
-        });
-      }
+      setCount(radius > 0 ? config.countText : config.countTextAny, {
+        count: inRange,
+        radius,
+        unit,
+        unitName: unit === 'km' ? 'kilometer' : 'mile',
+        place: origin.label,
+        zip: origin.label,
+      });
       wrap.classList.add('is-searched');
       wrap.classList.toggle('is-empty', inRange === 0);
     };
@@ -395,8 +444,7 @@ const locator = function () {
       if (!origin.coords) {
         const coords = zipData[origin.zip];
         if (!coords) {
-          lastOrigin = null;
-          showError(config.notFoundText);
+          showZipError(config.notFoundText);
           return;
         }
         origin = { ...origin, coords };
@@ -405,16 +453,19 @@ const locator = function () {
       showResults(origin, zipData);
     };
 
+    let typingTimer;
     const searchZip = function (value) {
+      clearTimeout(typingTimer);
       const zip = cleanZip(value);
       if (!zip) {
-        showError(config.invalidText);
+        showZipError(config.invalidText);
         return;
       }
       runSearch({ zip, label: zip });
     };
 
     const reset = function () {
+      clearTimeout(typingTimer);
       searchId++;
       lastOrigin = null;
       setLoading(false);
@@ -423,11 +474,10 @@ const locator = function () {
       items.sort((a, b) => itemState.get(a).order - itemState.get(b).order);
       placeItems(items);
       items.forEach((el) => {
-        const { distanceEl, distanceText } = itemState.get(el);
-        if (distanceEl) distanceEl.textContent = distanceText;
+        setVisible(itemState.get(el).distanceEl, false);
         setVisible(el, config.showInitial);
       });
-      if (countEl) countEl.textContent = countDefault;
+      setCount(config.countTextInitial, { count: items.length });
       wrap.classList.remove('is-searched', 'is-empty');
     };
 
@@ -457,7 +507,11 @@ const locator = function () {
           reset();
           return;
         }
-        if (config.autoSearch && /^\d{5}$/.test(value)) searchZip(value);
+        clearTimeout(typingTimer);
+        if (!config.autoSearch) return;
+        // Wait for a pause in typing; give an unfinished zip longer before the error
+        const delay = cleanZip(value) ? config.debounce : config.debounce * 2;
+        typingTimer = setTimeout(() => searchZip(value), delay);
       });
       // Warm the data so the first search feels instant
       const preload = () => loadZipData(config.dataUrl).catch(() => {});
@@ -467,11 +521,15 @@ const locator = function () {
       event.preventDefault();
       if (input) searchZip(input.value);
     });
-    resetButton?.addEventListener('click', (event) => {
-      event.preventDefault();
-      if (input) input.value = '';
-      reset();
-    });
+    resetButtons.forEach((button) =>
+      button.addEventListener('click', (event) => {
+        event.preventDefault();
+        if (input) input.value = '';
+        reset();
+      })
+    );
+    // Native type="reset" buttons: the form clears its own fields, then this runs
+    if (form && wrap.contains(form)) form.addEventListener('reset', () => setTimeout(reset));
     radiusSelect?.addEventListener('change', () => {
       if (lastOrigin) runSearch(lastOrigin);
     });
